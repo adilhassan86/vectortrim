@@ -35,6 +35,51 @@
     const withoutUrls = value.replace(/url\(\s*(?:"(#[^"\s<>\\()]+)"|'(#[^'\s<>\\()]+)'|(#[^\s"'<>\\()]+))\s*\)/gi, '');
     return !/(?:url|image-set|src|paint|element|attr)\s*\(/i.test(withoutUrls);
   }
+  // Retain the original compact spelling of ordinary safe declarations.
+  // CSSOM's normalized serialization can expand a font shorthand when a
+  // single component is overridden later. A small quote/parenthesis-aware
+  // scanner checks the raw declarations before preserving them.
+  function rawDeclarationsSafe(source) {
+    if (!safeCssValue(source)) return false;
+    let quote = '', depth = 0, start = 0;
+    function valid(part) {
+      if (!part.trim()) return true;
+      const colon = part.indexOf(':');
+      if (colon < 1) return false;
+      const name = part.slice(0, colon).trim().toLowerCase();
+      return /^[-a-z][a-z0-9-]*$/.test(name) && allowedProperty(name) && safeCssValue(part.slice(colon + 1));
+    }
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i];
+      if (quote) { if (c === quote) quote = ''; continue; }
+      if (c === '"' || c === "'") { quote = c; continue; }
+      if (c === '(') depth++;
+      else if (c === ')') { if (!depth) return false; depth--; }
+      else if (c === '{' || c === '}') return false;
+      else if (c === ';' && !depth) {
+        if (!valid(source.slice(start, i))) return false;
+        start = i + 1;
+      }
+    }
+    return !quote && !depth && valid(source.slice(start));
+  }
+  function rawStylesheetSafe(source) {
+    if (!safeCssValue(source)) return false;
+    let quote = '', inBlock = false, start = 0, blocks = 0;
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i];
+      if (quote) { if (c === quote) quote = ''; continue; }
+      if (c === '"' || c === "'") { quote = c; continue; }
+      if (c === '{') {
+        if (inBlock || !source.slice(start, i).trim()) return false;
+        inBlock = true; start = i + 1;
+      } else if (c === '}') {
+        if (!inBlock || !rawDeclarationsSafe(source.slice(start, i))) return false;
+        inBlock = false; start = i + 1; blocks++;
+      }
+    }
+    return blocks > 0 && !quote && !inBlock && !source.slice(start).trim();
+  }
   // Parse CSS without attaching it to the page or adopting the sheet. Rebuild
   // only recognized declarations/rules so obfuscated or invalid syntax cannot
   // be copied unexamined into the output. Local fragment URLs are supported.
@@ -58,6 +103,7 @@
     // CSSOM may silently discard malformed declarations. Keep only its parsed
     // safe values; record an unsafe-looking input even if the parser dropped it.
     if (!safeCssValue(value) && result.blocked === 0) result.blocked++;
+    if (result.css && !result.blocked && rawDeclarationsSafe(value)) result.css = value;
     return result;
   }
   function cleanStylesheet(value) {
@@ -92,7 +138,8 @@
         }
         return css;
       }
-      return { css: cleanRules(sheet.cssRules), blocked };
+      const css = cleanRules(sheet.cssRules);
+      return { css: css && !blocked && rawStylesheetSafe(value) ? value.trim() : css, blocked };
     } catch {
       return { css: '', blocked: 1 };
     }
