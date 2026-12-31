@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Optimize SVG files privately, compare before and after, and export cleaner vectors with VectorTrim.">
+  <meta name="color-scheme" content="dark light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>VectorTrim — SVG optimizer</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <script defer src="optimizer.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="VectorTrim home">
+      <span class="brand-mark" aria-hidden="true">V<span>↗</span></span>
+      <span>Vector<span class="accent">Trim</span></span>
+    </a>
+    <div class="top-right">
+      <span class="privacy"><span class="status-dot"></span> On-device processing</span>
+      <a class="github" href="https://github.com/adilhassan86/vectortrim" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro">
+      <div><h1>Optimize SVGs.<br><span class="accent">Keep control.</span></h1><p class="intro-copy">Clean up SVG exports, compare the result, and download a smaller file. Your artwork never leaves your browser.</p></div>
+    </section>
+    <section class="workspace" aria-label="SVG optimization workspace">
+      <aside class="sidebar">
+        <div class="panel-head"><h2>Settings</h2><button id="reset" class="link" type="button">Reset</button></div>
+        <p class="section-label">OPTIMIZATION</p>
+        <label class="option"><span>Remove comments<small>Strip XML notes</small></span><input type="checkbox" id="comments" checked><span class="switch" aria-hidden="true"></span></label>
+        <label class="option"><span>Remove metadata<small>Omit export metadata</small></span><input type="checkbox" id="metadata" checked><span class="switch" aria-hidden="true"></span></label>
+        <label class="option"><span>Minify whitespace<small>Keep meaningful text spaces</small></span><input type="checkbox" id="whitespace" checked><span class="switch" aria-hidden="true"></span></label>
+        <label class="option"><span>Remove editor data<small>Strip foreign editor namespaces</small></span><input type="checkbox" id="editorData" checked><span class="switch" aria-hidden="true"></span></label>
+        <div class="precision"><label for="precision">Numeric precision</label><select id="precision"><option value="">Original</option><option value="5">5 decimals</option><option value="4">4 decimals</option><option value="3">3 decimals</option><option value="2">2 decimals</option><option value="1">1 decimal</option></select><small>Optional rounding of scalar attributes may affect appearance.</small></div>
+        <div class="safety-note"><span class="status-dot"></span><div><b>Conservative export</b><p>Active elements, external references and stylesheet blocks are always removed. Review the preview before exporting.</p></div></div>
+        <button id="optimize" class="primary full" type="button" disabled>Optimize SVG <span aria-hidden="true">↗</span></button>
+      </aside>
+      <div class="workarea">
+        <div class="filebar">
+          <div class="file-title"><span class="file-icon" aria-hidden="true">◇</span><div><label for="file-select" class="sr-only">Selected file</label><select id="file-select" disabled><option>No file loaded</option></select><small id="file-count">Add SVG files to begin</small></div></div>
+          <div class="actions"><input id="file" type="file" accept=".svg,image/svg+xml" multiple hidden><button id="open" class="secondary" type="button">Open SVG</button><button id="paste" class="secondary" type="button">Paste code</button><button id="sample" class="link" type="button">Try sample</button></div>
+        </div>
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Select SVG files">
+          <span class="upload-symbol" aria-hidden="true">↥</span><b>Drop SVG files here</b><span>or <span class="accent">browse files</span> · up to 5 MB each</span>
+        </div>
+        <div class="metrics" aria-live="polite">
+          <div><span>ORIGINAL SIZE</span><strong id="original-size">—</strong></div><div><span>OPTIMIZED SIZE</span><strong id="optimized-size">—</strong></div><div class="saving"><span>SIZE REDUCTION</span><strong id="reduction">—</strong><small id="saved-bytes"></small></div>
+        </div>
+        <div class="viewbar">
+          <div class="tabs" role="group" aria-label="View mode"><button id="preview-tab" aria-pressed="true" type="button">Preview</button><button id="code-tab" aria-pressed="false" type="button">Source</button></div>
+          <div class="actions"><button id="background" class="link" type="button">Background: grid</button><button id="copy" class="secondary" type="button" disabled>Copy SVG</button><button id="download" class="primary" type="button" disabled>Download ↓</button></div>
+        </div>
+        <div id="preview" class="comparison">
+          <div class="preview-panel"><div class="preview-label"><span>BEFORE</span><span id="before-info">Original</span></div><div id="before-canvas" class="canvas"><img id="before-image" alt="Original SVG preview" hidden><span id="before-empty">No artwork</span></div></div>
+          <div class="preview-panel"><div class="preview-label"><span class="accent">AFTER</span><span id="after-info">Optimized</span></div><div id="after-canvas" class="canvas"><img id="after-image" alt="Optimized SVG preview" hidden><span id="after-empty">Output appears here</span></div></div>
+        </div>
+        <div id="source" class="comparison" hidden>
+          <div class="preview-panel"><div class="preview-label"><span>BEFORE</span><span>SVG source</span></div><textarea id="before-code" aria-label="Original SVG source" readonly spellcheck="false"></textarea></div>
+          <div class="preview-panel"><div class="preview-label"><span class="accent">AFTER</span><span>Optimized SVG source</span></div><textarea id="after-code" aria-label="Optimized SVG source" readonly spellcheck="false"></textarea></div>
+        </div>
+        <p id="message" class="message" role="status" aria-live="polite">Ready for your first SVG.</p>
+        <div id="details" class="details" hidden><p id="change-summary"></p><ul id="warnings"></ul></div>
+      </div>
+    </section>
+    <footer><span>VectorTrim · MIT licensed</span><span>Built for designers, developers and better vectors.</span><a href="https://github.com/adilhassan86/vectortrim/issues" target="_blank" rel="noopener noreferrer">Report an issue ↗</a></footer>
+  </main>
+  <dialog id="paste-dialog"><form method="dialog"><div class="panel-head"><h2>Paste SVG source</h2><button type="submit" class="link" value="cancel">Close ×</button></div><label for="paste-input" class="sr-only">SVG markup</label><textarea id="paste-input" placeholder="&lt;svg xmlns=&quot;http://www.w3.org/2000/svg&quot; ...&gt;" spellcheck="false"></textarea><p id="paste-error" role="alert"></p><button id="paste-submit" class="primary" type="button">Load SVG ↗</button></form></dialog>
+</body>
+</html>

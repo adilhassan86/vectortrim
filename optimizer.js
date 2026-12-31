@@ -1,0 +1,113 @@
+/* VectorTrim: conservative, dependency-free SVG optimization for the browser. */
+(function (global) {
+  'use strict';
+  const SVG = 'http://www.w3.org/2000/svg';
+  const XLINK = 'http://www.w3.org/1999/xlink';
+  const XML = 'http://www.w3.org/XML/1998/namespace';
+  const XMLNS = 'http://www.w3.org/2000/xmlns/';
+  const MAX_BYTES = 5 * 1024 * 1024;
+  const allowed = new Set(('svg g defs symbol use switch a path rect circle ellipse line polyline polygon text tspan textPath title desc metadata image clipPath mask pattern marker linearGradient radialGradient stop filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence view').split(' '));
+  const textElements = new Set(['text', 'tspan', 'textPath', 'title', 'desc', 'metadata']);
+  const numericAttributes = new Set(('x y x1 x2 y1 y2 cx cy r rx ry width height stroke-width stroke-miterlimit stroke-dashoffset opacity fill-opacity stroke-opacity stop-opacity offset font-size letter-spacing word-spacing stdDeviation dx dy').split(' '));
+  const styleProperties = new Set(('fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity color stop-color stop-opacity flood-color flood-opacity lighting-color clip-path clip-rule mask filter marker-start marker-mid marker-end font-family font-size font-style font-weight font-variant text-anchor dominant-baseline alignment-baseline baseline-shift letter-spacing word-spacing text-decoration visibility display vector-effect paint-order shape-rendering text-rendering image-rendering color-interpolation color-interpolation-filters transform transform-origin').split(' '));
+  const defaults = Object.freeze({ comments: true, metadata: true, whitespace: true, editorData: true, precision: null });
+  function bytes(value) { return new TextEncoder().encode(value).byteLength; }
+  function parse(source) {
+    if (typeof source !== 'string' || !source.trim()) throw new Error('Paste or open a non-empty SVG file.');
+    if (bytes(source) > MAX_BYTES) throw new Error('SVG files must be 5 MB or smaller.');
+    if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(source)) throw new Error('SVG document types and entities are not supported.');
+    const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
+    if (doc.getElementsByTagNameNS('*', 'parsererror').length) throw new Error('This is not valid SVG XML. Check for unclosed tags or invalid markup.');
+    if (!doc.documentElement || doc.documentElement.localName !== 'svg' || doc.documentElement.namespaceURI !== SVG)
+      throw new Error('A standard SVG root with xmlns="http://www.w3.org/2000/svg" is required.');
+    return doc;
+  }
+  const internalRef = /^#[^\s"'<>\\()]+$/;
+  const rasterData = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+  function safeCssValue(value) {
+    // Reject escapes and comments rather than guessing how a CSS parser will interpret them.
+    if (/[\\<>@]/.test(value) || /\/\*|\*\/|expression\s*\(|(?:javascript|vbscript|file|https?|data)\s*:/i.test(value)) return false;
+    const withoutUrls = value.replace(/url\(\s*(?:"(#[^"\s<>\\()]+)"|'(#[^'\s<>\\()]+)'|(#[^\s"'<>\\()]+))\s*\)/gi, '');
+    return !/(?:url|image-set|src|paint|element|var)\s*\(/i.test(withoutUrls);
+  }
+  function roundNumber(value, digits) {
+    if (!/^[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?$/i.test(value)) return value;
+    const num = Number(value);
+    if (!Number.isFinite(num) || Math.abs(num) >= 1e21) return value;
+    const rounded = Number(num.toFixed(digits));
+    // Do not zero out tiny non-zero values, which can invalidate geometry.
+    return rounded === 0 && num !== 0 ? value : String(rounded);
+  }
+  function optimize(source, options = {}) {
+    const settings = { ...defaults, ...options };
+    const precision = settings.precision;
+    if (precision !== null && (!Number.isInteger(precision) || precision < 1 || precision > 8)) throw new Error('Precision must be between 1 and 8.');
+    const doc = parse(source);
+    const root = doc.documentElement;
+    const changes = { elements: 0, attributes: 0, comments: 0, metadata: 0, whitespace: 0, numbers: 0, safety: 0 };
+    const warnings = new Set();
+    function remove(node, kind, warning) {
+      node.remove(); changes[kind]++;
+      if (warning) { changes.safety++; warnings.add(warning); }
+    }
+    // Do not retain external processing instructions (e.g. xml-stylesheet).
+    for (const node of Array.from(doc.childNodes)) {
+      if (node.nodeType === 7) remove(node, 'elements', 'Processing instructions were removed.');
+      if (node.nodeType === 8 && settings.comments) remove(node, 'comments');
+    }
+    function walk(el, preserveText = false) {
+      const name = el.localName;
+      if (el.namespaceURI !== SVG || !allowed.has(name)) {
+        if (name === 'style') remove(el, 'elements', 'Stylesheet blocks were removed. Inline presentation attributes are supported.');
+        else if (el.namespaceURI !== SVG && settings.editorData) remove(el, 'elements');
+        else remove(el, 'elements', 'Unsupported or active elements were removed (including animation and scripts).');
+        return;
+      }
+      if (name === 'metadata' && settings.metadata) { remove(el, 'metadata'); return; }
+      for (const attr of Array.from(el.attributes)) {
+        const local = attr.localName;
+        const lower = local.toLowerCase();
+        const value = attr.value;
+        let unsafe = false;
+        let reason = 'Active or external attributes were removed.';
+        if (attr.namespaceURI === XMLNS) {
+          if (settings.editorData && ![SVG, XLINK, XML].includes(value)) { el.removeAttributeNode(attr); changes.attributes++; }
+          continue;
+        }
+        if (/^on/i.test(local) || lower === 'src' || lower === 'base') unsafe = true;
+        else if (attr.namespaceURI && ![XLINK, XML].includes(attr.namespaceURI)) {
+          el.removeAttributeNode(attr); changes.attributes++;
+          if (!settings.editorData) { changes.safety++; warnings.add('Non-SVG namespace attributes were removed.'); }
+          continue;
+        }
+        else if (attr.namespaceURI === XML && !['lang','space'].includes(local)) unsafe = true;
+        else if (attr.namespaceURI === XLINK && local !== 'href') unsafe = true;
+        else if (lower === 'href') unsafe = name === 'a' || !(internalRef.test(value) || (name === 'image' && rasterData.test(value)));
+        else if (lower === 'style' && (!safeCssValue(value) || value.split(';').some(part => part.trim() && (!part.includes(':') || !styleProperties.has(part.split(':', 1)[0].trim().toLowerCase()))))) { unsafe = true; reason = 'Unsupported or unsafe inline CSS declarations were removed.'; }
+        else if (!safeCssValue(value)) { unsafe = true; reason = 'Unsafe CSS or external resource references were removed.'; }
+        if (unsafe) { el.removeAttributeNode(attr); changes.attributes++; changes.safety++; warnings.add(reason); continue; }
+        if (settings.editorData && (/^data-(?:inkscape|illustrator|editor|sketch)/i.test(local))) {
+          el.removeAttributeNode(attr); changes.attributes++; continue;
+        }
+        if (precision !== null && numericAttributes.has(local)) {
+          const next = roundNumber(value, precision);
+          if (next !== value) { attr.value = next; changes.numbers++; }
+        }
+      }
+      const keepSpace = preserveText || textElements.has(name) || el.getAttributeNS(XML, 'space') === 'preserve';
+      for (const child of Array.from(el.childNodes)) {
+        if (child.nodeType === 1) walk(child, keepSpace);
+        else if (child.nodeType === 7) remove(child, 'elements', 'Processing instructions were removed.');
+        else if (child.nodeType === 8 && settings.comments) remove(child, 'comments');
+        else if (child.nodeType === 3 && settings.whitespace && !keepSpace && !child.nodeValue.trim()) remove(child, 'whitespace');
+      }
+    }
+    walk(root);
+    // Serializing only the validated root also drops document-level declarations.
+    const output = new XMLSerializer().serializeToString(root);
+    const originalBytes = bytes(source), optimizedBytes = bytes(output);
+    return { output, originalBytes, optimizedBytes, savedBytes: originalBytes - optimizedBytes,
+      reduction: (originalBytes - optimizedBytes) / originalBytes * 100, changes, warnings: [...warnings] };
+  }
+  global.VectorTrim = Object.freeze({ optimize, bytes, defaults, MAX_BYTES });
+})(globalThis);
