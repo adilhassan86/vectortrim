@@ -6,10 +6,15 @@
   const XML = 'http://www.w3.org/XML/1998/namespace';
   const XMLNS = 'http://www.w3.org/2000/xmlns/';
   const MAX_BYTES = 5 * 1024 * 1024;
-  const allowed = new Set(('svg g defs symbol use switch a path rect circle ellipse line polyline polygon text tspan textPath title desc metadata image clipPath mask pattern marker linearGradient radialGradient stop filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence view').split(' '));
-  const textElements = new Set(['text', 'tspan', 'textPath', 'title', 'desc', 'metadata']);
+  const allowed = new Set(('svg g defs style symbol use switch a path rect circle ellipse line polyline polygon text tspan textPath title desc metadata image clipPath mask pattern marker linearGradient radialGradient stop filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence view').split(' '));
+  const textElements = new Set(['text', 'tspan', 'textPath', 'title', 'desc', 'metadata', 'style']);
   const numericAttributes = new Set(('x y x1 x2 y1 y2 cx cy r rx ry width height stroke-width stroke-miterlimit stroke-dashoffset opacity fill-opacity stroke-opacity stop-opacity offset font-size letter-spacing word-spacing stdDeviation dx dy').split(' '));
-  const styleProperties = new Set(('fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity color stop-color stop-opacity flood-color flood-opacity lighting-color clip-path clip-rule mask filter marker-start marker-mid marker-end font-family font-size font-style font-weight font-variant text-anchor dominant-baseline alignment-baseline baseline-shift letter-spacing word-spacing text-decoration visibility display vector-effect paint-order shape-rendering text-rendering image-rendering color-interpolation color-interpolation-filters transform transform-origin').split(' '));
+  // CSS exported by drawing tools often carries all visual styling in classes.
+  // Keep presentation and typography properties, not arbitrary resource-loading CSS.
+  const styleProperties = new Set(('fill stroke opacity color clip clip-path clip-rule mask filter marker marker-start marker-mid marker-end dominant-baseline alignment-baseline baseline-shift letter-spacing word-spacing visibility display vector-effect paint-order shape-rendering text-rendering image-rendering color-interpolation color-interpolation-filters transform transform-origin transform-box x y cx cy r rx ry d width height min-width max-width min-height max-height overflow overflow-x overflow-y white-space direction unicode-bidi writing-mode line-height vertical-align isolation mix-blend-mode blend-mode enable-background background background-color background-image background-size background-position background-repeat background-attachment background-origin background-clip cursor pointer-events flood-color flood-opacity lighting-color stop-color stop-opacity').split(' '));
+  function allowedProperty(property) {
+    return styleProperties.has(property) || /^(?:fill-|stroke-|font-|text-|mask-|marker-|background-|--)/.test(property) || property === 'font';
+  }
   const defaults = Object.freeze({ comments: true, metadata: true, whitespace: true, editorData: true, precision: null });
   function bytes(value) { return new TextEncoder().encode(value).byteLength; }
   function parse(source) {
@@ -28,7 +33,88 @@
     // Reject escapes and comments rather than guessing how a CSS parser will interpret them.
     if (/[\\<>@]/.test(value) || /\/\*|\*\/|expression\s*\(|(?:javascript|vbscript|file|https?|data)\s*:/i.test(value)) return false;
     const withoutUrls = value.replace(/url\(\s*(?:"(#[^"\s<>\\()]+)"|'(#[^'\s<>\\()]+)'|(#[^\s"'<>\\()]+))\s*\)/gi, '');
-    return !/(?:url|image-set|src|paint|element|var)\s*\(/i.test(withoutUrls);
+    return !/(?:url|image-set|src|paint|element|attr)\s*\(/i.test(withoutUrls);
+  }
+  // Parse CSS without attaching it to the page or adopting the sheet. Rebuild
+  // only recognized declarations/rules so obfuscated or invalid syntax cannot
+  // be copied unexamined into the output. Local fragment URLs are supported.
+  function cleanDeclarations(style) {
+    const declarations = [];
+    let blocked = 0;
+    for (let i = 0; i < style.length; i++) {
+      const key = style.item(i), value = style.getPropertyValue(key);
+      if (!allowedProperty(key) || !safeCssValue(value)) { blocked++; continue; }
+      declarations.push(key + ':' + value + (style.getPropertyPriority(key) ? ' !important' : ''));
+    }
+    return { css: declarations.join(';'), blocked };
+  }
+  function cleanInline(value) {
+    const style = document.createElement('span').style;
+    style.cssText = value;
+    const result = cleanDeclarations(style);
+    // CSSOM may silently discard malformed declarations. Keep only its parsed
+    // safe values; record an unsafe-looking input even if the parser dropped it.
+    if (!safeCssValue(value) && result.blocked === 0) result.blocked++;
+    return result;
+  }
+  function cleanStylesheet(value) {
+    let blocked = 0;
+    try {
+      const sheet = new CSSStyleSheet();
+      // replaceSync ignores @import; this detached sheet is never adopted.
+      sheet.replaceSync(value);
+      if (/\bimport\b/i.test(value) && /@/.test(value)) blocked++;
+      function cleanRules(rules) {
+        let css = '';
+        for (const rule of rules) {
+          if (rule.type === CSSRule.STYLE_RULE) {
+            const declarations = cleanDeclarations(rule.style);
+            blocked += declarations.blocked;
+            const nested = rule.cssRules ? cleanRules(rule.cssRules) : '';
+            if (declarations.css || nested) css += rule.selectorText + '{' + declarations.css + (declarations.css && nested ? ';' : '') + nested + '}';
+          } else if (rule.type === CSSRule.MEDIA_RULE || rule.type === CSSRule.SUPPORTS_RULE) {
+            // Conditions are serialized by CSSOM; they are never executed here.
+            const nested = cleanRules(rule.cssRules);
+            if (nested) css += (rule.type === CSSRule.MEDIA_RULE ? '@media ' : '@supports ') + rule.conditionText + '{' + nested + '}';
+          } else if (rule.constructor.name === 'CSSLayerBlockRule') {
+            const nested = cleanRules(rule.cssRules);
+            if (nested) css += '@layer' + (rule.name ? ' ' + rule.name : '') + '{' + nested + '}';
+          } else if (rule.constructor.name === 'CSSLayerStatementRule') {
+            css += rule.cssText;
+          } else {
+            // No external stylesheets, font-face resources, keyframes, or
+            // unsupported at-rules. Preserve ordinary class rules around them.
+            blocked++;
+          }
+        }
+        return css;
+      }
+      return { css: cleanRules(sheet.cssRules), blocked };
+    } catch {
+      return { css: '', blocked: 1 };
+    }
+  }
+  // Approximate visual regression check, using the actual isolated image render
+  // rather than comparing SVG text. Transparent pixels are premultiplied.
+  function compareImages(before, after, size = 384) {
+    function pixels(image) {
+      if (!image.naturalWidth || !image.naturalHeight) throw new Error('Preview unavailable');
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) throw new Error('Canvas unavailable');
+      const scale = Math.min(size / image.naturalWidth, size / image.naturalHeight);
+      const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+      ctx.drawImage(image, (size - w) / 2, (size - h) / 2, w, h);
+      return ctx.getImageData(0, 0, size, size).data;
+    }
+    const a = pixels(before), b = pixels(after);
+    let count = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const aa = a[i + 3], ba = b[i + 3];
+      if (Math.abs(aa - ba) > 8 || [0,1,2].some(j => Math.abs(a[i+j] * aa - b[i+j] * ba) / 255 > 8)) count++;
+    }
+    return { differentPixels: count, percent: count / (size * size) * 100, size };
   }
   function roundNumber(value, digits) {
     if (!/^[+-]?(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?$/i.test(value)) return value;
@@ -58,8 +144,7 @@
     function walk(el, preserveText = false) {
       const name = el.localName;
       if (el.namespaceURI !== SVG || !allowed.has(name)) {
-        if (name === 'style') remove(el, 'elements', 'Stylesheet blocks were removed. Inline presentation attributes are supported.');
-        else if (el.namespaceURI !== SVG && settings.editorData) remove(el, 'elements');
+        if (el.namespaceURI !== SVG && settings.editorData) remove(el, 'elements');
         else remove(el, 'elements', 'Unsupported or active elements were removed (including animation and scripts).');
         return;
       }
@@ -83,7 +168,13 @@
         else if (attr.namespaceURI === XML && !['lang','space'].includes(local)) unsafe = true;
         else if (attr.namespaceURI === XLINK && local !== 'href') unsafe = true;
         else if (lower === 'href') unsafe = name === 'a' || !(internalRef.test(value) || (name === 'image' && rasterData.test(value)));
-        else if (lower === 'style' && (!safeCssValue(value) || value.split(';').some(part => part.trim() && (!part.includes(':') || !styleProperties.has(part.split(':', 1)[0].trim().toLowerCase()))))) { unsafe = true; reason = 'Unsupported or unsafe inline CSS declarations were removed.'; }
+        else if (lower === 'style') {
+          const clean = cleanInline(value);
+          if (clean.blocked) { changes.safety += clean.blocked; warnings.add('Some unsupported or unsafe inline CSS declarations were removed.'); }
+          if (!clean.css) { el.removeAttributeNode(attr); changes.attributes++; }
+          else if (clean.css !== value) attr.value = clean.css;
+          continue;
+        }
         else if (!safeCssValue(value)) { unsafe = true; reason = 'Unsafe CSS or external resource references were removed.'; }
         if (unsafe) { el.removeAttributeNode(attr); changes.attributes++; changes.safety++; warnings.add(reason); continue; }
         if (settings.editorData && (/^data-(?:inkscape|illustrator|editor|sketch)/i.test(local))) {
@@ -93,6 +184,13 @@
           const next = roundNumber(value, precision);
           if (next !== value) { attr.value = next; changes.numbers++; }
         }
+      }
+      if (name === 'style') {
+        const clean = cleanStylesheet(el.textContent);
+        if (clean.blocked) { changes.safety += clean.blocked; warnings.add('Some unsafe or unsupported stylesheet rules/declarations were removed. Safe class styles were retained.'); }
+        if (!clean.css) { remove(el, 'elements'); return; }
+        el.textContent = clean.css;
+        return;
       }
       const keepSpace = preserveText || textElements.has(name) || el.getAttributeNS(XML, 'space') === 'preserve';
       for (const child of Array.from(el.childNodes)) {
@@ -109,5 +207,5 @@
     return { output, originalBytes, optimizedBytes, savedBytes: originalBytes - optimizedBytes,
       reduction: (originalBytes - optimizedBytes) / originalBytes * 100, changes, warnings: [...warnings] };
   }
-  global.VectorTrim = Object.freeze({ optimize, bytes, defaults, MAX_BYTES });
+  global.VectorTrim = Object.freeze({ optimize, bytes, defaults, MAX_BYTES, compareImages });
 })(globalThis);

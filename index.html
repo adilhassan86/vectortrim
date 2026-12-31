@@ -7,10 +7,10 @@
   <meta name="color-scheme" content="dark light">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>VectorTrim — SVG optimizer</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <script defer src="optimizer.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="optimizer.js?v=2"></script>
+  <script defer src="app.js?v=2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -36,7 +36,7 @@
         <label class="option"><span>Minify whitespace<small>Keep meaningful text spaces</small></span><input type="checkbox" id="whitespace" checked><span class="switch" aria-hidden="true"></span></label>
         <label class="option"><span>Remove editor data<small>Strip foreign editor namespaces</small></span><input type="checkbox" id="editorData" checked><span class="switch" aria-hidden="true"></span></label>
         <div class="precision"><label for="precision">Numeric precision</label><select id="precision"><option value="">Original</option><option value="5">5 decimals</option><option value="4">4 decimals</option><option value="3">3 decimals</option><option value="2">2 decimals</option><option value="1">1 decimal</option></select><small>Optional rounding of scalar attributes may affect appearance.</small></div>
-        <div class="safety-note"><span class="status-dot"></span><div><b>Conservative export</b><p>Active elements, external references and stylesheet blocks are always removed. Review the preview before exporting.</p></div></div>
+        <div class="safety-note"><span class="status-dot"></span><div><b>Conservative export</b><p>Safe CSS styles are preserved. Active elements and external references are filtered. Check both previews before exporting.</p></div></div>
         <button id="optimize" class="primary full" type="button" disabled>Optimize SVG <span aria-hidden="true">↗</span></button>
       </aside>
       <div class="workarea">
@@ -63,7 +63,7 @@
           <div class="preview-panel"><div class="preview-label"><span class="accent">AFTER</span><span>Optimized SVG source</span></div><textarea id="after-code" aria-label="Optimized SVG source" readonly spellcheck="false"></textarea></div>
         </div>
         <p id="message" class="message" role="status" aria-live="polite">Ready for your first SVG.</p>
-        <div id="details" class="details" hidden><p id="change-summary"></p><ul id="warnings"></ul></div>
+        <div id="details" class="details" hidden><p id="visual-status" aria-live="polite"></p><p id="change-summary"></p><ul id="warnings"></ul><label id="export-override-row" hidden><input id="export-override" type="checkbox"> I reviewed the previews and want to export anyway.</label></div>
       </div>
     </section>
     <footer><span>VectorTrim · MIT licensed</span><span>Built for designers, developers and better vectors.</span><a href="https://github.com/adilhassan86/vectortrim/issues" target="_blank" rel="noopener noreferrer">Report an issue ↗</a></footer>

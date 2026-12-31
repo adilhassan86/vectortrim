@@ -3,3 +3,9 @@
 @media(max-width:980px){.shell{padding:30px 20px 0}.workspace{grid-template-columns:220px minmax(0,1fr)}.workarea{padding:14px}.sidebar{padding:16px 14px}.canvas,.comparison textarea{height:230px}.viewbar .actions{gap:7px}.metrics>div{padding:13px 10px}.privacy{display:none}.intro h1{font-size:58px}}
 @media(max-width:730px){.topbar{padding:0 16px;height:60px}.shell{padding:24px 12px 0}.intro{padding-bottom:20px;align-items:start}.intro h1{font-size:51px}.version{display:none}.workspace{grid-template-columns:1fr}.sidebar{order:2;border:0;border-top:1px solid var(--line);padding:16px}.workarea{order:1}.filebar{align-items:start}.actions{gap:6px}.metrics span{font-size:9px;letter-spacing:.8px}.metrics strong{font-size:22px}.metrics>div{padding:12px 8px}.dropzone{min-height:75px}.canvas,.comparison textarea{height:190px;padding:12px}.preview-label{padding:10px;font-size:9px}.preview-label span:last-child{display:none}.viewbar .actions{justify-content:flex-end}.viewbar #background{display:none}.safety-note{margin:14px 0}.intro-copy{font-size:13px}.github{font-size:12px}.brand{font-size:21px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important}}
+
+/* Visual-check status and explicit acknowledgement for changed output. */
+#visual-status{font-weight:650;color:var(--accent);margin:0 0 7px}
+#visual-status.visual-warning{color:var(--error)}
+#export-override-row{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer}
+#export-override{accent-color:var(--accent);width:16px;height:16px;flex-shrink:0}
