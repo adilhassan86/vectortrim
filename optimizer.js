@@ -39,14 +39,17 @@
   // only recognized declarations/rules so obfuscated or invalid syntax cannot
   // be copied unexamined into the output. Local fragment URLs are supported.
   function cleanDeclarations(style) {
-    const declarations = [];
-    let blocked = 0;
+    const blocked = [];
     for (let i = 0; i < style.length; i++) {
       const key = style.item(i), value = style.getPropertyValue(key);
-      if (!allowedProperty(key) || !safeCssValue(value)) { blocked++; continue; }
-      declarations.push(key + ':' + value + (style.getPropertyPriority(key) ? ' !important' : ''));
+      if (!allowedProperty(key) || !safeCssValue(value)) blocked.push(key);
     }
-    return { css: declarations.join(';'), blocked };
+    // Let CSSOM serialize the validated declarations as shorthands when
+    // possible. Expanding font, background, etc. into their component
+    // properties can make an otherwise small design SVG several times larger.
+    // The declaration block is detached; never attach it to the app document.
+    for (const key of blocked) style.removeProperty(key);
+    return { css: style.cssText.trim().replace(/;$/, ''), blocked: blocked.length };
   }
   function cleanInline(value) {
     const style = document.createElement('span').style;
